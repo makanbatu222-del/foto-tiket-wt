@@ -32,15 +32,10 @@ h3{margin:22px 0 6px}
 </style>
 </head>
 <body>
-<header><b>Foto Tiket Material</b><button id="gantiPin" style="float:right;width:auto;min-height:32px;margin:0;font-size:13px;background:transparent;color:#c9c6bd;border-color:#555">PIN</button><small>IJD Way Tuba · foto masuk Drive TIKET / material / tanggal</small></header>
-<div id="pinBox" class="hide" style="padding:24px 16px;max-width:420px;margin:0 auto">
- <label>Masukkan PIN aplikasi<input id="pinIn" type="password" inputmode="numeric" autocomplete="off"></label>
- <button class="save" id="pinOk">Masuk</button>
- <div id="pinMsg" class="msg"></div>
-</div>
-<main id="app" class="hide">
+<header><span id="antri" style="float:right;background:#ffc21a;color:#1c1e21;border-radius:20px;padding:2px 10px;font-size:13px;font-weight:700;display:none"></span><b>Foto Tiket Material</b><small>IJD Way Tuba · foto masuk Drive TIKET / material / tanggal</small></header>
+<main id="app">
  <div class="g2">
-  <label>Tanggal di tiket<input id="tgl" type="date"></label>
+  <label>Tanggal di tiket<input id="tgl" type="date"><small id="tglWarn" style="color:#b3261e;display:none">Bukan tanggal hari ini, cek lagi</small></label>
   <label>No. Polisi<input id="nop" list="nopList" placeholder="BE 8046 FUA" autocapitalize="characters"></label>
  </div>
  <datalist id="nopList"></datalist>
@@ -68,9 +63,24 @@ h3{margin:22px 0 6px}
 <script>
 const API="https://script.google.com/macros/s/AKfycbyOyUQYtMO_rzX6CMB9VvqlMjAmFJ4gOpLRjU0yCGUkJk4nrsNZP4s1MTpkG9_HUvyCIA/exec";
 async function api(aksi,extra){
- const r=await fetch(API,{method:"POST",body:JSON.stringify(Object.assign({aksi,pin:localStorage.getItem("t_pin")||""},extra))});
- const j=await r.json(); if(!j.ok)throw new Error(j.error||"gagal"); return j.hasil;
+ const r=await fetch(API,{method:"POST",body:JSON.stringify(Object.assign({aksi,pin:"WT2026"},extra))});
+ let j;try{j=await r.json()}catch(e){const er=new Error("server sibuk");er.retry=true;throw er}
+ if(!j.ok){const er=new Error(j.error||"gagal");er.retry=!!j.retry;throw er} return j.hasil;
 }
+// ---- antrian offline (IndexedDB)
+const idb=()=>new Promise((ok,no)=>{const q=indexedDB.open("tiketwt",1);q.onupgradeneeded=()=>q.result.createObjectStore("antri",{keyPath:"id",autoIncrement:true});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const tx=async(mode,fn)=>{const db=await idb();return new Promise((ok,no)=>{const t=db.transaction("antri",mode);const r=fn(t.objectStore("antri"));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>no(t.error)})};
+const qAdd=d=>tx("readwrite",s=>s.add({d,t:Date.now()}));
+const qAll=()=>tx("readonly",s=>s.getAll());
+const qDel=id=>tx("readwrite",s=>s.delete(id));
+async function badge(){try{const n=(await qAll()).length;const b=document.getElementById("antri");b.style.display=n?"inline-block":"none";b.textContent=n+" belum terkirim"}catch(e){}}
+let kirimJalan=false;
+async function kirimAntrian(){
+ if(kirimJalan||!navigator.onLine)return;kirimJalan=true;
+ try{const all=await qAll();for(const it of all){try{await api("simpan",{data:it.d});await qDel(it.id)}catch(e){if(e instanceof TypeError||e.retry)break;continue}}}
+ catch(e){}finally{kirimJalan=false;badge();if(typeof loadList==="function"&&navigator.onLine)loadList()}
+}
+window.addEventListener("online",kirimAntrian);setInterval(kirimAntrian,30000);
 const MAT=[["Agregat Kelas A","AGG-A",["kg","m3 gembur"]],["Beton Kurus (Lean Concrete)","LC",["m3"]],["Beton Rigid fs 3,8 MPa","RIGID",["m3"]],["Beton fc' 20 MPa","FC20",["m3"]],["U-Ditch DS3 60x85x120","UDITCH",["buah"]],["Cover U-Ditch","COVER",["buah"]],["Box Culvert 100x100","BOX",["buah"]],["Baja Tulangan Polos BjTP 280","BESI",["kg"]],["Besi Dowel & Tie Bar","DOWEL",["kg"]],["Batu Kali / Batu Belah","BATU",["m3 lepas"]],["Kereb Tipe C1nh","KEREB",["buah"]],["Patok Lalu Lintas Beton","PATOK",["buah"]],["Cat Marka Termoplastik","MARKA",["kg"]],["PJU Tenaga Surya 9 m","PJU",["unit"]],["Campuran AC-BC","ACBC",["ton"]],["Semen","SEMEN",["zak"]],["Pasir","PASIR",["m3"]]];
 const PROYEK="Preservasi Jalan Bumiharjo - Sp. Way Tuba";
 const $=id=>document.getElementById(id);
@@ -83,21 +93,24 @@ const normNop=s=>{s=String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"");const m
 let img=null,raw=null;
 
 $("mat").innerHTML=MAT.map(m=>`<option>${m[0]}</option>`).join("");
-$("tgl").value=ls.get("t_tgl",today());$("mat").value=ls.get("t_mat",MAT[0][0]);$("by").value=ls.get("t_by","");
+let ss0;try{ss0=sessionStorage.getItem("t_tgl")}catch(e){}$("tgl").value=ss0||today();$("mat").value=ls.get("t_mat",MAT[0][0]);$("by").value=ls.get("t_by","");
 const nops=JSON.parse(ls.get("t_nops","[]"));$("nopList").innerHTML=nops.map(n=>`<option value="${n}">`).join("");
 function cur(){return MAT.find(m=>m[0]===$("mat").value)||MAT[0]}
 function fillSat(){const c=cur();$("sat").innerHTML=c[2].map(u=>`<option>${u}</option>`).join("");const last=ls.get("t_sat_"+c[1],"");if(c[2].includes(last))$("sat").value=last;
  document.querySelector(".beton").classList.toggle("hide",!/beton/i.test(c[0]));restamp()}
 $("mat").onchange=()=>{ls.set("t_mat",$("mat").value);fillSat()};
 $("sat").onchange=()=>{ls.set("t_sat_"+cur()[1],$("sat").value);restamp()};
-$("tgl").onchange=()=>{ls.set("t_tgl",$("tgl").value);restamp();loadList()};
+function cekTgl(){$("tglWarn").style.display=$("tgl").value&&$("tgl").value!==today()?"block":"none"}
+$("tgl").onchange=()=>{try{sessionStorage.setItem("t_tgl",$("tgl").value)}catch(e){}cekTgl();loadList()};cekTgl();
+$("tik").addEventListener("input",()=>{delete $("save").dataset.dup;delete $("save").dataset.kecil});
+$("vol").addEventListener("input",()=>delete $("save").dataset.kecil);
 $("nop").addEventListener("blur",()=>{$("nop").value=normNop($("nop").value);restamp()});
 fillSat();
 
 function msg(t,k){const m=$("msg");m.textContent=t;m.className="msg "+(k||"")}
 
 $("cam").onchange=e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
- const u=URL.createObjectURL(f);const i=new Image();i.onload=()=>{raw=i;restamp();$("save").disabled=false;msg("Cek foto & isian, lalu Simpan.","info")};i.src=u};
+ const u=URL.createObjectURL(f);const i=new Image();i.onload=()=>{URL.revokeObjectURL(u);raw=i;restamp();$("save").disabled=false;msg("Cek foto & isian, lalu Simpan.","info")};i.src=u};
 
 function restamp(){
  if(!raw)return;
@@ -109,17 +122,23 @@ function restamp(){
 
 $("save").onclick=()=>{
  const d={tgl:$("tgl").value,mat:$("mat").value,kode:cur()[1],vol:$("vol").value,sat:$("sat").value,nop:normNop($("nop").value),tik:$("tik").value.trim(),
-  jam:$("jam").value,slump:$("slu").value,ket:$("ket").value.trim(),by:$("by").value.trim(),img};
+  jam:"",slump:"",ket:$("ket").value.trim(),by:$("by").value.trim(),img,
+  uid:Date.now().toString(36)+Math.random().toString(36).slice(2,8)};
+ if(/beton/i.test(d.mat)){d.jam=$("jam").value;d.slump=$("slu").value}
  if(!d.tgl||!(Number(d.vol)>0)){msg("Tanggal dan Netto/Volume wajib diisi.","err");return}
  if(!img){msg("Ambil foto tiket dulu.","err");return}
+ if(d.sat==="kg"&&d.kode==="AGG-A"&&Number(d.vol)<500&&!$("save").dataset.kecil){$("save").dataset.kecil="1";msg(`Netto ${d.vol} kg terlihat terlalu kecil. Ketik tanpa titik ribuan (contoh 13190, bukan 13.190). Tekan Simpan sekali lagi jika angkanya memang benar.`,"err");return}
+ delete $("save").dataset.kecil;
  ls.set("t_by",d.by);
  if(d.nop&&!nops.includes(d.nop)){nops.unshift(d.nop);nops.length=Math.min(nops.length,30);ls.set("t_nops",JSON.stringify(nops));$("nopList").innerHTML=nops.map(n=>`<option value="${n}">`).join("")}
  $("save").disabled=true;msg("Memeriksa no. tiket…","info");
- const kirim=()=>{msg("Mengunggah ke Drive…","info");
-  api("simpan",{data:d}).then(r=>{msg(`Tersimpan (${r.urut} hari ini): ${r.nama}`,"ok");raw=null;img=null;$("prev").style.display="none";
-    ["vol","tik","jam","slu","ket","nop"].forEach(i=>$(i).value="");loadList()})
-   .catch(e=>{msg("Gagal menyimpan: "+e.message+". Cek sinyal lalu coba lagi.","err");$("save").disabled=false})};
- if(!d.tik){kirim();return}
+ const bersih=()=>{raw=null;img=null;$("prev").style.display="none";["vol","tik","jam","slu","ket","nop"].forEach(i=>$(i).value="")};
+ const antrikan=()=>qAdd(d).then(()=>{bersih();badge();msg((navigator.onLine?"Server belum menjawab.":"Tidak ada sinyal.")+" Tiket disimpan di HP dan akan terkirim otomatis saat ada sinyal. Jangan hapus data browser/aplikasi.","info")})
+   .catch(()=>{msg("Gagal menyimpan di HP. Coba lagi.","err");$("save").disabled=false});
+ const kirim=()=>{if(!navigator.onLine){antrikan();return}msg("Mengunggah ke Drive…","info");
+  api("simpan",{data:d}).then(r=>{msg(r.dobel?`Tiket ini sudah tersimpan sebelumnya: ${r.nama}`:`Tersimpan (${r.urut} hari ini): ${r.nama}`,"ok");bersih();loadList()})
+   .catch(e=>{if(e instanceof TypeError||e.retry||/fetch|network/i.test(e.message)){antrikan()}else{msg("Gagal menyimpan: "+e.message,"err");$("save").disabled=false}})};
+ if(!d.tik||!navigator.onLine){kirim();return}
  api("cek",{tik:d.tik}).then(t=>{
    if(t&&!$("save").dataset.dup){$("save").dataset.dup="1";$("save").disabled=false;msg(`No. tiket ${d.tik} sudah pernah disimpan (tanggal ${t}). Tekan Simpan sekali lagi jika memang tiket berbeda.`,"err");return}
    delete $("save").dataset.dup;kirim()})
@@ -137,15 +156,9 @@ function loadList(){
   rs.forEach((r,i)=>{const d=document.createElement("div");d.className="it";
    const a=document.createElement("span");a.textContent=(i+1)+". "+(r.nop||"-")+" · "+r.vol.toLocaleString("id-ID")+" "+r.sat+(r.ket?" · "+r.ket:"");
    const l=document.createElement("a");l.href=r.url;l.target="_blank";l.textContent="foto";d.append(a,l);L.appendChild(d)});
- }).catch(e=>{$("list").textContent="Daftar belum bisa dimuat: "+e.message});
+ }).catch(e=>{$("list").textContent=navigator.onLine?"Daftar belum bisa dimuat: "+e.message:"Sedang offline. Daftar muncul lagi saat ada sinyal."});
 }
-function masuk(){$("pinBox").classList.add("hide");$("app").classList.remove("hide");loadList()}
-function mintaPin(m){$("app").classList.add("hide");$("pinBox").classList.remove("hide");$("pinMsg").textContent=m||"";$("pinMsg").className="msg"+(m?" err":"");$("pinIn").focus()}
-$("pinOk").onclick=()=>{const p=$("pinIn").value.trim();if(!p)return;localStorage.setItem("t_pin",p);$("pinOk").disabled=true;
- api("ping").then(masuk).catch(e=>{localStorage.removeItem("t_pin");mintaPin(/PIN/.test(e.message)?"PIN salah.":"Tidak tersambung: "+e.message)}).finally(()=>$("pinOk").disabled=false)};
-$("pinIn").addEventListener("keydown",e=>{if(e.key==="Enter")$("pinOk").click()});
-$("gantiPin").onclick=()=>{localStorage.removeItem("t_pin");mintaPin()};
-localStorage.getItem("t_pin")?masuk():mintaPin();
+badge();kirimAntrian();loadList();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
