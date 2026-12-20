@@ -29,6 +29,20 @@ h3{margin:22px 0 6px}
 .it{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
 .it a{color:#1f4e78}
 .hide{display:none}
+#scan.hide{display:none}
+#scan{position:fixed;inset:0;background:#111;z-index:20;display:flex;flex-direction:column;color:#fff}
+#scWrap{flex:1;display:flex;align-items:center;justify-content:center;padding:10px;min-height:0}
+#scCanvas{touch-action:none;max-width:100%;max-height:100%}
+#scBar{padding:8px 10px 14px;background:#1c1e21}
+#scBar .row{display:flex;gap:8px;margin-top:8px}
+#scBar button{margin:0;min-height:44px;flex:1;background:#2c2f33;color:#fff;border:1px solid #444;font-size:14px}
+#scModes button.on{background:#ffc21a;color:#1c1e21;border-color:#ffc21a;font-weight:700}
+#scOk{background:#ffc21a!important;color:#1c1e21!important;font-weight:700}
+#scan small{color:#aaa;display:block;text-align:center}
+.shots{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+.shots .shot{margin-top:14px}
+.shot.alt{background:#fff;border:1px solid var(--line);font-size:15px}
+#recrop{display:none;margin-top:8px;background:#fff}
 </style>
 </head>
 <body>
@@ -52,14 +66,28 @@ h3{margin:22px 0 6px}
  <label>Keterangan (opsional)<input id="ket" placeholder="STA / supplier / catatan"></label>
  <label>Diinput oleh<input id="by" placeholder="nama admin"></label>
 
- <label class="shot">📷 Foto tiket<input id="cam" type="file" accept="image/*" capture="environment"></label>
- <img id="prev" alt="Pratinjau foto tiket">
+ <div class="shots">
+  <label class="shot">📷 Pindai tiket<input id="cam" type="file" accept="image/*" capture="environment"></label>
+  <label class="shot alt">🖼 Galeri<input id="gal" type="file" accept="image/*"></label>
+ </div>
+ <img id="prev" alt="Hasil pindai tiket">
+ <button id="recrop" type="button">✂ Atur ulang potongan</button>
  <button class="save" id="save" disabled>Simpan ke Drive</button>
  <div id="msg" class="msg"></div>
 
  <h3 id="lh">Tersimpan tanggal ini</h3>
  <div id="list"></div>
 </main>
+<div id="scan" class="hide" role="dialog" aria-label="Pindai tiket">
+ <div id="scWrap"><canvas id="scCanvas"></canvas></div>
+ <div id="scBar">
+  <small>Geser 4 titik kuning ke sudut kertas</small>
+  <div class="row" id="scModes"><button data-m="doc">Dokumen</button><button data-m="bw">Hitam-putih</button><button data-m="color">Warna</button></div>
+  <div class="row"><button id="scAuto">Deteksi</button><button id="scFull">Penuh</button><button id="scRot">Putar ↻</button></div>
+  <div class="row"><button id="scCancel">Batal</button><button id="scOk">Pakai</button></div>
+ </div>
+</div>
+<script src="scanner.js"></script>
 <script>
 const API="https://script.google.com/macros/s/AKfycbyOyUQYtMO_rzX6CMB9VvqlMjAmFJ4gOpLRjU0yCGUkJk4nrsNZP4s1MTpkG9_HUvyCIA/exec";
 async function api(aksi,extra){
@@ -109,10 +137,14 @@ fillSat();
 
 function msg(t,k){const m=$("msg");m.textContent=t;m.className="msg "+(k||"")}
 
-$("cam").onchange=e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
- const u=URL.createObjectURL(f);const i=new Image();i.onload=()=>{URL.revokeObjectURL(u);raw=i;restamp();$("save").disabled=false;msg("Cek foto & isian, lalu Simpan.","info")};i.src=u};
+function pindai(){Scanner.open(raw,url=>{img=url;$("prev").src=img;$("prev").style.display="block";$("recrop").style.display="block";$("save").disabled=false;msg("Cek hasil pindai & isian, lalu Simpan.","info")})}
+function ambil(e){const f=e.target.files[0];e.target.value="";if(!f)return;
+ const u=URL.createObjectURL(f);const i=new Image();i.onload=()=>{URL.revokeObjectURL(u);raw=i;pindai()};i.onerror=()=>msg("Foto tidak bisa dibuka. Coba lagi.","err");i.src=u}
+$("cam").onchange=ambil;$("gal").onchange=ambil;
+$("recrop").onclick=()=>{if(raw)pindai()};
 
 function restamp(){
+ return; // hasil pindai dibuat oleh Scanner; fungsi lama dibiarkan agar pemanggil lain aman
  if(!raw)return;
  const k=Math.min(1,1280/Math.max(raw.naturalWidth,raw.naturalHeight));
  const c=document.createElement("canvas");c.width=Math.round(raw.naturalWidth*k);c.height=Math.round(raw.naturalHeight*k);
@@ -132,7 +164,7 @@ $("save").onclick=()=>{
  ls.set("t_by",d.by);
  if(d.nop&&!nops.includes(d.nop)){nops.unshift(d.nop);nops.length=Math.min(nops.length,30);ls.set("t_nops",JSON.stringify(nops));$("nopList").innerHTML=nops.map(n=>`<option value="${n}">`).join("")}
  $("save").disabled=true;msg("Memeriksa no. tiket…","info");
- const bersih=()=>{raw=null;img=null;$("prev").style.display="none";["vol","tik","jam","slu","ket","nop"].forEach(i=>$(i).value="")};
+ const bersih=()=>{raw=null;img=null;$("prev").style.display="none";$("recrop").style.display="none";["vol","tik","jam","slu","ket","nop"].forEach(i=>$(i).value="")};
  const antrikan=()=>qAdd(d).then(()=>{bersih();badge();msg((navigator.onLine?"Server belum menjawab.":"Tidak ada sinyal.")+" Tiket disimpan di HP dan akan terkirim otomatis saat ada sinyal. Jangan hapus data browser/aplikasi.","info")})
    .catch(()=>{msg("Gagal menyimpan di HP. Coba lagi.","err");$("save").disabled=false});
  const kirim=()=>{if(!navigator.onLine){antrikan();return}msg("Mengunggah ke Drive…","info");
